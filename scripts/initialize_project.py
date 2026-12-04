@@ -16,6 +16,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 DATA_DIR = PROJECT_ROOT / "data" / "synthetic"
 DOCUMENT_DIR = PROJECT_ROOT / "data" / "documents"
+PROCESSED_DIR = PROJECT_ROOT / "data" / "processed"
 
 EXPECTED_DATASETS = (
     "suppliers.csv",
@@ -51,6 +52,16 @@ def run_step(name, arguments):
         f"\n[PASS] {name} ({elapsed:.2f} seconds)",
         flush=True,
     )
+
+
+def verify_output_file(path):
+    if not path.is_file() or path.stat().st_size == 0:
+        raise RuntimeError(
+            f"Required output file missing or empty: "
+            f"{path.name}"
+        )
+
+    print(f"[PASS] Output verified: {path.name}")
 
 
 def prepare_directories():
@@ -102,13 +113,8 @@ def prepare_datasets():
         ["-m", "scripts.generate_data"],
     )
 
-    if not all(
-        (DATA_DIR / filename).is_file()
-        for filename in EXPECTED_DATASETS
-    ):
-        raise RuntimeError(
-            "Expected datasets were not generated."
-        )
+    for filename in EXPECTED_DATASETS:
+        verify_output_file(DATA_DIR / filename)
 
 
 def prepare_documents():
@@ -128,6 +134,11 @@ def prepare_documents():
         "Generate procurement documents",
         ["-m", "scripts.generate_documents"],
     )
+
+    if not list(DOCUMENT_DIR.rglob("*.pdf")):
+        raise RuntimeError(
+            "No PDF documents were generated."
+        )
 
 
 def main():
@@ -167,32 +178,31 @@ def main():
 
         prepare_documents()
 
+        # Extract PDF text before document validation.
+        run_step(
+            "Extract text from procurement documents",
+            ["-m", "app.services.document_extraction"],
+        )
+
+        verify_output_file(
+            PROCESSED_DIR / "extracted_documents.json"
+        )
+
         run_step(
             "Validate procurement documents",
             ["-m", "scripts.validate_documents"],
         )
 
-        # Generate document chunks before vector indexing.
         run_step(
             "Ingest and chunk procurement documents",
             ["-m", "scripts.verify_document_chunking"],
         )
 
-        chunks_path = (
-            PROJECT_ROOT
-            / "data"
-            / "processed"
+        verify_output_file(
+            PROCESSED_DIR
             / "rag"
             / "document_chunks.json"
         )
-
-        if (
-            not chunks_path.is_file()
-            or chunks_path.stat().st_size == 0
-        ):
-            raise RuntimeError(
-                "Document chunk generation failed."
-            )
 
         run_step(
             "Index documents in Qdrant",
