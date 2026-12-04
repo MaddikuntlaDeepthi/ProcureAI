@@ -1,0 +1,163 @@
+
+name: ProcureAI CI
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  pull_request:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: procureai-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build and Test ProcureAI
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Create CI environment
+        shell: bash
+        run: |
+          cat > .env <<'EOF'
+          POSTGRES_DB=procureai_db
+          POSTGRES_USER=procureai_user
+          POSTGRES_PASSWORD=ci_only_database_password
+          POSTGRES_HOST=localhost
+          POSTGRES_PORT=5433
+
+          GROQ_API_KEY=ci_dummy_key_not_for_live_requests
+          GROQ_MODEL=openai/gpt-oss-20b
+          GROQ_TIMEOUT=30
+          GROQ_MAX_RETRIES=2
+
+          PROCUREAI_API_KEY=ci_only_application_key
+          PROCUREAI_API_USER_ID=ci_test_user
+          PROCUREAI_API_ROLE=administrator
+
+          QDRANT_URL=http://qdrant:6333
+          QDRANT_COLLECTION=procureai_documents
+          EMBEDDING_MODEL=sentence-transformers/all-MiniLM-L6-v2
+          EMBEDDING_DEVICE=cpu
+
+          MCP_USER_ID=ci_mcp_user
+          MCP_USER_ROLE=procurement_analyst
+          EOF
+
+      - name: Validate Docker Compose configuration
+        run: docker compose config --quiet
+
+      - name: Build application images
+        run: docker compose build backend frontend
+
+      - name: Start application services
+        run: |
+          docker compose up -d
+          docker compose ps
+
+      - name: Wait for backend readiness
+        shell: bash
+        run: |
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent \
+              http://localhost:8000/api/v1/health \
+              > /dev/null; then
+              echo "Backend is ready"
+              exit 0
+            fi
+
+            sleep 5
+          done
+
+          echo "Backend readiness check failed"
+          exit 1
+
+      - name: Wait for Qdrant readiness
+        shell: bash
+        run: |
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent \
+              http://localhost:6333/readyz \
+              > /dev/null; then
+              echo "Qdrant is ready"
+              exit 0
+            fi
+
+            sleep 5
+          done
+
+          echo "Qdrant readiness check failed"
+          exit 1
+
+      - name: Initialize fresh ProcureAI environment
+        run: |
+          docker compose exec -T backend \
+            python -m scripts.initialize_project
+
+      - name: Verify backend dependencies
+        run: |
+          docker compose exec -T backend \
+            python -m pip check
+
+      - name: Verify frontend dependencies
+        run: |
+          docker compose exec -T frontend \
+            python -m pip check
+
+      - name: Run automated regression tests
+        run: |
+          docker compose exec -T backend \
+            python -m pytest tests/ -q \
+            --junitxml=/app/test-results.xml
+
+      - name: Verify API health
+        run: |
+          curl --fail --silent --show-error \
+            http://localhost:8000/api/v1/health
+
+      - name: Verify frontend health
+        shell: bash
+        run: |
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent \
+              http://localhost:8501/_stcore/health; then
+              echo "Frontend is ready"
+              exit 0
+            fi
+
+            sleep 5
+          done
+
+          echo "Frontend health check failed"
+          exit 1
+
+      - name: Upload automated test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: procureai-test-results
+          path: test-results.xml
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Display container logs on failure
+        if: failure()
+        run: docker compose logs --tail=100
+
+      - name: Clean up CI environment
+        if: always()
+        run: docker compose down --volumes --remove-orphans

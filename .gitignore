@@ -1,0 +1,71 @@
+
+# Virtual environments
+venv/
+.venv/
+env/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Python cache and build artifacts
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# Testing and coverage
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# IDE configuration
+.vscode/
+.idea/
+
+# Logs and security audit records
+*.log
+*.jsonl
+data/logs/
+
+# Generated data and documents
+data/raw/
+data/processed/
+data/synthetic/
+data/documents/
+
+# Local databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Docker backup files
+docker-compose.backup.yml
+docker-compose.override.yml
+
+# Streamlit secrets
+.streamlit/secrets.toml
+
+# Local model caches
+.cache/
+model_cache/
+
+# Operating system files
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Temporary files
+*.tmp
+*.bak
+*.swp
+
+# Jupyter checkpoints
+.ipynb_checkpoints/
